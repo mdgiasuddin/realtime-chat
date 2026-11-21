@@ -1,0 +1,79 @@
+# Full stack: PostgreSQL + RabbitMQ (STOMP relay) + Spring Boot backend + React frontend (Nginx).
+#   docker compose up --build -d      then open http://localhost:3000
+#
+# Nginx proxies /api and /ws to the backend, so the browser talks to a single origin.
+# PostgreSQL and RabbitMQ are also published to the host, so you can run the backend locally
+# (IDE / mvn spring-boot:run) against them:   docker compose up -d postgres rabbitmq
+name: realtime-chat-app   # distinct from docker/docker-compose.yml (dev RabbitMQ only)
+
+services:
+  postgres:
+    image: postgres:18.6
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: chat_db
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-pass_1234}
+    ports:
+      - "${POSTGRES_PORT:-5436}:5432"   # host 5436 -> matches spring.datasource.url in application.yml
+    volumes:
+      - postgres_data:/var/lib/postgresql   # PostgreSQL 18+ stores data in a versioned subdirectory here
+    healthcheck:
+      test: [ "CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d chat_db" ]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  rabbitmq:
+    image: rabbitmq:4.3.6-management
+    hostname: rabbitmq
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-admin}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-admin123}
+    ports:
+      - "${RABBITMQ_STOMP_PORT:-61613}:61613"       # STOMP (what Spring Boot connects to)
+      - "${RABBITMQ_MANAGEMENT_PORT:-15772}:15672"  # management UI -> http://localhost:15772
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+      - ./docker/enabled_plugins:/etc/rabbitmq/enabled_plugins:ro   # turns on STOMP
+    healthcheck:
+      test: [ "CMD", "rabbitmq-diagnostics", "-q", "check_port_listener", "61613" ]
+      interval: 10s
+      timeout: 10s
+      retries: 20
+
+  backend:
+    build: ./backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    environment:
+      # Pinned so the container always matches nginx (proxy_pass http://backend:8080) and EXPOSE 8080,
+      # regardless of the server.port used for local runs in application.yml
+      SERVER_PORT: 8080
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/chat_db
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-postgres}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-pass_1234}
+      SPRING_JPA_SHOW_SQL: "false"
+      APP_RABBITMQ_HOST: rabbitmq
+      APP_RABBITMQ_STOMP_PORT: 61613
+      APP_RABBITMQ_USERNAME: ${RABBITMQ_USER:-admin}
+      APP_RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-admin123}
+      # Origin(s) the browser uses to open the app (REST CORS + WebSocket handshake check)
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
+
+  frontend:
+    build: ./frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "${APP_PORT:-3000}:80"
+
+volumes:
+  postgres_data:
+  rabbitmq_data:

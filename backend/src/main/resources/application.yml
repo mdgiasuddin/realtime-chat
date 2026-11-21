@@ -1,21 +1,23 @@
 server:
-  port: 8080
+  port: 8085
 
 spring:
   application:
     name: chat
 
+  # Defaults target the Docker Compose services published on localhost (docker compose up -d Postgres RabbitMQ).
+  # Inside Docker the backend container overrides these via environment variables.
   datasource:
-    url: jdbc:postgresql://localhost:5435/chat_db
-    username: postgres
-    password: pass_1234
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5435/chat_db}
+    username: ${SPRING_DATASOURCE_USERNAME:postgres}
+    password: ${SPRING_DATASOURCE_PASSWORD:pass_1234}
     driver-class-name: org.postgresql.Driver
 
   # Jpa properties
   jpa:
     hibernate:
       ddl-auto: none
-    show-sql: true
+    show-sql: ${SPRING_JPA_SHOW_SQL:true}
     properties:
       hibernate:
         format_sql: true
@@ -45,7 +47,7 @@ app:
 
   rabbitmq:
     enabled: true
-    host: localhost
-    stomp-port: 61613
-    username: admin
-    password: admin123
+    host: ${APP_RABBITMQ_HOST:localhost}
+    stomp-port: ${APP_RABBITMQ_STOMP_PORT:61613}
+    username: ${APP_RABBITMQ_USERNAME:admin}
+    password: ${APP_RABBITMQ_PASSWORD:admin123}
